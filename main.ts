@@ -19,7 +19,7 @@
 // writes anything, so a bad edit fails loudly here instead of silently
 // failing in the grader. Character count is by Unicode code point.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,7 +29,7 @@ const LINE =
 const INVISIBLE =
   /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/;
 
-function check(line: string): void {
+function check(line: string): number {
   const length = [...line].length;
   if (length < 1) throw new Error("entry is empty");
   if (length > 200) throw new Error(`entry is ${length} characters, over the 200 limit`);
@@ -38,9 +38,29 @@ function check(line: string): void {
   const bad = INVISIBLE.exec(line);
   if (bad !== null) throw new Error(`entry contains invisible character U+${bad[0].codePointAt(0)!.toString(16).toUpperCase()} at index ${bad.index}`);
   if (line !== line.trim()) throw new Error("entry has leading or trailing whitespace");
+  return length;
 }
 
-check(LINE);
+// Round-trip verification: read the file back from disk and require it to
+// be byte-identical to the validated line. This catches a truncated write,
+// a stray newline appended by the filesystem layer, or an encoding slip
+// (for example a BOM or a UTF-8 replacement character) that would make the
+// grader see different bytes than the program intended to write.
+function verifyRoundTrip(outputFile: string, expected: string): void {
+  const written = readFileSync(outputFile);
+  const expectedBytes = Buffer.from(expected, "utf8");
+  if (!written.equals(expectedBytes)) {
+    throw new Error(
+      `round-trip mismatch in ${outputFile}: wrote ${expectedBytes.length} bytes, read back ${written.length} bytes`,
+    );
+  }
+  const decoded = written.toString("utf8");
+  if (decoded !== expected) {
+    throw new Error(`round-trip mismatch in ${outputFile}: decoded text differs from the entry line`);
+  }
+}
+
+const entryLength = check(LINE);
 
 // The grader sets MAKEFUN_OUTPUT_DIR; otherwise write to the "output"
 // directory beside this file. A relative value is resolved against this
@@ -58,5 +78,6 @@ const outputFile = join(outputDir, "entry.txt");
 
 mkdirSync(outputDir, { recursive: true });
 writeFileSync(outputFile, LINE, "utf8");
+verifyRoundTrip(outputFile, LINE);
 
-console.log(`Wrote ${[...LINE].length} characters to ${outputFile}`);
+console.log(`Wrote ${entryLength} characters to ${outputFile} (round-trip verified)`);
